@@ -22,6 +22,7 @@ Toledo, DIFFRAC.EVA) work anywhere.
 | TPR | `TPRData` | `from_labview_tcd` | in-house LabVIEW TCD rig | `.txt` | [TPR](tpr.md) |
 | N₂ physisorption | `PhysisorptionData` | `from_tristar_xls` | Micromeritics TriStar II 3020 | `.XLS` | [physisorption](physisorption.md) |
 | peak shapes | none | `lab_data_parser.kernels` | used by every fit | | [peak shapes](kernels.md) |
+| spikes | none | `lab_data_parser.spikes` | `SpectroscopyData.find_spikes` / `despike` | | [spectroscopy](spectroscopy.md) |
 
 ## What every class shares
 

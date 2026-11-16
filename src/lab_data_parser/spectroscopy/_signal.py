@@ -1,4 +1,4 @@
-"""Smoothing, averaging, normalisation, Gram-Schmidt and signal-to-noise estimators.
+"""Smoothing, averaging, normalisation, Gram-Schmidt, signal-to-noise estimators and spikes.
 
 A mixin of :class:`~lab_data_parser.spectroscopy.core.SpectroscopyData`; never used on its own.
 """
@@ -20,7 +20,7 @@ logger = logging.getLogger(__name__)
 
 
 class _SignalMixin:
-    """Smoothing, averaging, normalisation, Gram-Schmidt and signal-to-noise estimators."""
+    """Smoothing, averaging, normalisation, Gram-Schmidt, signal-to-noise estimators and spikes."""
 
     @records_step
     def smooth_savgol(self, window_length: int = 21, polyorder: int = 3) -> "SpectroscopyData":
@@ -1010,3 +1010,95 @@ class _SignalMixin:
         noise = 1.4826 * np.median(np.abs(second_difference), axis=0) / np.sqrt(6.0)
         flagged = deviation > threshold * np.where(noise > 0, noise, np.inf)
         return flagged.mean(axis=1) >= min_fraction
+
+    def find_spikes(self, algorithm: str = "whitaker-hayes", **parameters: Any) -> xr.DataArray:
+        """Flag spike points (cosmic rays, glitches) inside every spectrum.
+
+        Each spectrum is handed, sorted by wavenumber and without its
+        non-finite points, to an algorithm of :mod:`lab_data_parser.spikes`;
+        the default, ``"whitaker-hayes"``, is the Whitaker-Hayes test with a
+        shape test that keeps narrow bands
+        (:func:`lab_data_parser.spikes.whitaker_hayes`). Works on a spectrum,
+        a series and a map alike. For whole scans that jump away in time see
+        :meth:`find_spike_scans`.
+
+        Parameters
+        ----------
+        algorithm : str, optional
+            Key of :data:`lab_data_parser.spikes.ALGORITHMS` (default is
+            ``"whitaker-hayes"``).
+        **parameters
+            Keyword arguments of the algorithm, e.g. ``threshold``,
+            ``max_width``, ``max_edge`` for ``"whitaker-hayes"``.
+
+        Returns
+        -------
+        xarray.DataArray of bool
+            Named ``spike``, same dims and coordinates as ``ds["data"]``,
+            ``True`` at spike points.
+
+        Raises
+        ------
+        ValueError
+            For an unknown algorithm.
+        TypeError
+            For a parameter the algorithm does not take.
+        """
+        from lab_data_parser import spikes
+
+        order = np.argsort(np.asarray(self.wavenumber, dtype=float))
+        sorted_values = np.asarray(self.values, dtype=float)[..., order]
+        sorted_mask = np.apply_along_axis(spikes.find, -1, sorted_values, algorithm, **parameters).astype(bool)
+        mask = np.empty_like(sorted_mask)
+        mask[..., order] = sorted_mask
+        return xr.DataArray(mask, coords=self.ds["data"].coords, dims=self.ds["data"].dims, name="spike")
+
+    @records_step
+    def despike(self, algorithm: str = "whitaker-hayes", **parameters: Any) -> "SpectroscopyData":
+        """Replace spike points by linear interpolation between their neighbours.
+
+        The points :meth:`find_spikes` flags with the same arguments are
+        replaced along the wavenumber axis
+        (:func:`lab_data_parser.spikes.interpolate_spikes`); everything else,
+        background, baseline, coordinates and metadata included, is kept. The
+        number of replaced points is logged; ``find_spikes`` on the input
+        gives the points themselves.
+
+        Parameters
+        ----------
+        algorithm : str, optional
+            Key of :data:`lab_data_parser.spikes.ALGORITHMS` (default is
+            ``"whitaker-hayes"``).
+        **parameters
+            Keyword arguments of the algorithm.
+
+        Returns
+        -------
+        SpectroscopyData
+            New instance with the spikes replaced (``self`` if there are none).
+
+        Raises
+        ------
+        ValueError
+            For an unknown algorithm.
+        TypeError
+            For a parameter the algorithm does not take.
+        """
+        from lab_data_parser import spikes
+
+        mask = self.find_spikes(algorithm, **parameters).values
+        if not mask.any():
+            logger.info("despike: no spikes found")
+            return self
+        order = np.argsort(np.asarray(self.wavenumber, dtype=float))
+        sorted_values = np.asarray(self.values, dtype=float)[..., order]
+        sorted_mask = mask[..., order]
+        flat_values = sorted_values.reshape(-1, sorted_values.shape[-1])
+        flat_mask = sorted_mask.reshape(-1, sorted_mask.shape[-1])
+        cleaned_sorted = np.stack([spikes.interpolate_spikes(v, m) for v, m in zip(flat_values, flat_mask)])
+        cleaned = np.empty_like(cleaned_sorted)
+        cleaned[:, order] = cleaned_sorted
+        ds = self.ds.copy(deep=True)
+        ds["data"] = ds["data"].copy(data=cleaned.reshape(self.values.shape))
+        logger.info(f"despike ({algorithm}): replaced {int(mask.sum())} points in {int(flat_mask.any(axis=1).sum())} spectra")
+        return self._new(ds=ds)

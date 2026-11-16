@@ -6,6 +6,7 @@ core classes reachable from the package root: ``ldp.GCData`` is
 """
 
 import lab_data_parser.kernels as kernels
+import lab_data_parser.spikes as spikes
 import lab_data_parser.spectroscopy as spectroscopy
 import lab_data_parser.xrd as xrd
 import lab_data_parser.tga as tga
@@ -34,7 +35,7 @@ from lab_data_parser.pipeline import Pipeline, Step
 
 __all__ = [
     # subpackages
-    "kernels", "logging", "spectroscopy", "xrd", "tga", "tpr", "massspec", "physisorption",
+    "kernels", "spikes", "logging", "spectroscopy", "xrd", "tga", "tpr", "massspec", "physisorption",
     "processdata", "chromatography", "naming", "pipeline",
     # core data containers and the spectroscopy readers
     "GCData", "IRData", "MSData", "PhysisorptionData", "ProcessData", "RamanData", "SpectroscopyData",

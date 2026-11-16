@@ -162,10 +162,13 @@ def records_step(func: F) -> F:
         try:
             bound = signature.bind(*args, **kwargs)
             bound.apply_defaults()
-            parameters = {
-                name: to_json_safe(value)
-                for name, value in list(bound.arguments.items())[1:]  # drop self / cls
-            }
+            parameters = {}
+            for name, value in list(bound.arguments.items())[1:]:  # drop self / cls
+                if signature.parameters[name].kind is inspect.Parameter.VAR_KEYWORD:
+                    # **kwargs are recorded flat, so Pipeline.from_history replays them as keywords
+                    parameters.update({key: to_json_safe(item) for key, item in value.items()})
+                else:
+                    parameters[name] = to_json_safe(value)
         except TypeError:
             parameters = {}
         return append_history(result, func.__name__, parameters, owner=owner)

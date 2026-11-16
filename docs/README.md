@@ -28,6 +28,7 @@ its readers and file formats, and a page per instrument:
 | [TPR](instruments/tpr.md) | `TPRData` | the in-house LabVIEW TCD rig |
 | [Physisorption](instruments/physisorption.md) | `PhysisorptionData` | Micromeritics TriStar II 3020 |
 | [Peak shapes](instruments/kernels.md) | `lab_data_parser.kernels` | used by every fit |
+| [Spikes](instruments/spectroscopy.md) | `lab_data_parser.spikes` | `find_spikes` / `despike` |
 
 ## Worked examples
 

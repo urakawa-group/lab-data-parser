@@ -161,6 +161,7 @@ Each instrument type lives in its own subpackage under `src/lab_data_parser/`:
 | `physisorption` | `PhysisorptionData` | `xr.DataArray` |
 | `chromatography` | `GCData` | `xr.Dataset` |
 | `kernels` | *(module, no data class)*; the peak shapes every fit uses, see *Kernels* below | none |
+| `spikes` | *(module, no data class)*; spike detection and replacement on plain arrays, see *Spikes* below | none |
 | `naming` | *(no data class)*; `species` conventions and `rename_species` | JSON files |
 | `pipeline` | *(no data class)*; `Pipeline` and `Step` | JSON files |
 
@@ -226,7 +227,7 @@ decorator in the same change; a getter does not. A caller that builds its
 result from recorded steps but should be recorded as one (e.g.
 `GCData.from_ezchrom_rslt_groups`) uses `suppress_recording()` and
 `append_history()`. The `history` property and `format_history()` come from
-`history.HistoryMixin` (reads `ds.attrs`); a class that keeps attributes
+`history.HistoryMixin` (reads `ds.attrs`); `**kwargs` of a recorded method are recorded flat, next to its named arguments, so `Pipeline.from_history` replays them as keywords; a class that keeps attributes
 outside `ds` as well defines `_with_history`. The history is plain JSON data;
 `to_netcdf` must write it (`encode_attrs` / `decode_attrs`, prefix `json:`),
 and a new class with `to_netcdf` gets a round-trip test of it in
@@ -275,7 +276,7 @@ The class is composed of mixins, one module per topic, so a method is found
 by what it does: `_axis.py` (axis in every unit, Raman names, getters),
 `_selection.py` (cutting by axis, scan, tos, scan id), `_background.py`
 (background and `data_type` conversions), `_baseline.py`, `_signal.py`
-(smoothing, averaging, normalisation, Gram-Schmidt, SNR), `_merge.py`,
+(smoothing, averaging, normalisation, Gram-Schmidt, SNR, spikes), `_merge.py`,
 `_io.py` (NetCDF, CSV, SpectroChemPy, RamanSPy), plus the shared
 `TimeOriginMixin` and `HistoryMixin`. `core.py` keeps the fields, the
 validators, `_new`, `from_arrays`, `_build_ds`, the operators and `__repr__`;
@@ -445,6 +446,26 @@ the area-scaled pseudo-Voigt, tested equal to it) and `lorentzian_asymmetric`
 technique (`xps/fitting.py`, `xrd/analysis.py`) and import from here; a new
 shape goes here, never into a technique module. Moved here on 2026-10-18 from
 `xps/fitting.py` and `xrd/analysis.py`.
+
+### Spikes
+
+`spikes.py` (top level, technique-neutral, `ldp.spikes`) finds and replaces
+narrow outliers *inside* a signal: cosmic rays on a Raman CCD, electronic
+glitches. Every algorithm is `f(values, **parameters) -> mask` on a 1-D array
+sorted along its axis, registered by name in `ALGORITHMS`; a new algorithm is
+one function and one entry there, with its own test on a synthetic signal and a
+check that narrow real bands survive it. `find(values, algorithm, ...)` skips
+non-finite points; `interpolate_spikes` is the one replacement (linear).
+`SpectroscopyData.find_spikes` (the mask, not recorded) and `despike`
+(recorded, replayable) apply them spectrum by spectrum on any shape.
+The default `"whitaker-hayes"` is Whitaker & Hayes (2018) plus a shape test
+(rise then fall, at most `max_width` points, rise and fall within `max_edge`
+steps): the plain test, `max_width=None, max_edge=None`, also flags strong
+narrow bands of low-noise spectra (anatase 144 cm⁻¹, sapphire 418 cm⁻¹). The
+plain mode maps a flagged step onto the spike point itself; the paper's
+snippet and RamanSPy's `WhitakerHayes` replace the point before it too.
+Dropping whole *scans* that jump in time is a different operation and stays
+`find_spike_scans` / `drop_spike_scans`. Added 2026-11-16.
 
 ### XPS peak fitting
 

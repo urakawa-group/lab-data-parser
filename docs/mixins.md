@@ -209,7 +209,7 @@ class SpectroscopyData(_AxisMixin, _SelectionMixin, TimeOriginMixin, _Background
 | `_selection.py` | `_SelectionMixin` | `sort`, `select_by_idx`, `select_by_tos`, `select_wavenumber_range`, `select_axis_range`, `select_shift_range`, `select_tos_range`, `select_scan_id_range`, `mask_wavenumber_ranges`, `drop_scans`, `drop_spike_scans` |
 | `_background.py` | `_BackgroundMixin` | `with_background` and its variants, `set_background`, `del_background`, the `data_type` conversions `to_single_beam`, `to_absorbance`, `to_log_1_r`, `to_kubelka_munk`, ... |
 | `_baseline.py` | `_BaselineMixin` | `correct_offset`, `correct_pchip`, `correct_baseline`, `reapply_baseline`, `correct_drift`, `unbaseline`, `del_baseline` |
-| `_signal.py` | `_SignalMixin` | smoothing, averaging, normalisation, Gram-Schmidt, signal-to-noise, `find_spike_scans` |
+| `_signal.py` | `_SignalMixin` | smoothing, averaging, normalisation, Gram-Schmidt, signal-to-noise, `find_spike_scans`, `find_spikes`, `despike` |
 | `_merge.py` | `_MergeMixin` | `merge`, `merge_all` |
 | `_io.py` | `_IOMixin` | NetCDF, CSV, the SpectroChemPy and RamanSPy bridges, the generic constructors |
 | `_common.py` | (no mixin) | the constants the mixins share: `DataType`, `BACKGROUND_REFERENCED_TYPES`, the OMNIC label map, `_is_spectroscopy_data` |
