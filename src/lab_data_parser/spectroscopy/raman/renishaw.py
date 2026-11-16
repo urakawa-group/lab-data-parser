@@ -12,7 +12,7 @@ import logging
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["read_export_txt", "read_export_wdf", "wdf_metadata", "WDFResult"]
+__all__ = ["read_export_txt", "read_export_wdf", "wdf_metadata", "acquisition_summary", "read_pset", "WDFResult", "PROPERTY_BLOCKS"]
 
 # ================================================
 # wdf export format (WiRe)
@@ -232,6 +232,10 @@ class WDFResult:
     # Everything else parsed from the header
     meta: dict = field(default_factory=dict)
 
+    # The WiRE property sets (instrument state, acquisition, measurement,
+    # calibration), decoded by read_pset, keyed as in PROPERTY_BLOCKS
+    properties: dict = field(default_factory=dict)
+
 
 # =============================================================================
 # Low-level helpers
@@ -433,6 +437,202 @@ def _parse_wmap(fid, blocks: dict, result: WDFResult):
     result.meta["map_y_step"]    = y_step
 
 
+# =============================================================================
+# Property sets: the WiRE instrument state, acquisition and calibration
+# =============================================================================
+
+#: WDF blocks that hold a WiRE property set ("PSET"), and the key each gets in
+#: ``WDFResult.properties`` (and in ``metadata["wire"]``).
+PROPERTY_BLOCKS: dict[str, str] = {
+    "WXIS": "instrument_state",       # motors, laser power (ND filter), objective, grating, stage position
+    "WXDA": "acquisition",            # scan duration, CCD and interlock status, errors
+    "WXDM": "measurement",            # the measurement definition of the wizard
+    "WXCS": "calibration",            # CCD areas, gains, calibration targets
+    "ZLDC": "zero_level_dark_current",
+}
+
+#: Keys below 0x8000 are WiRE's own fixed keys and carry no name in the file;
+#: the ones whose meaning is plain from their values are named here, the rest
+#: keep their number.
+GLOBAL_PROPERTY_KEYS: dict[int, str] = {
+    430: "operator",
+    431: "time",
+    1022: "objective magnification",
+    1023: "objective",
+}
+
+_PSET_SCALARS = {"?": "<B", "c": "<B", "s": "<h", "i": "<i", "w": "<q", "r": "<f", "q": "<d", "t": "<Q"}
+_PSET_MAX_ARRAY = 64   # longer arrays are summarised, not stored
+_PSET_MAX_TEXT = 4096  # longer strings, and strings that are not text (WiRE stores scripts as encoded blobs), are summarised
+
+
+def _pset_text(content: bytes) -> str:
+    text = content.decode("utf-8", errors="replace").rstrip("\x00")
+    if len(content) > _PSET_MAX_TEXT or any(ord(c) < 32 and c not in "\t\n\r" for c in text):
+        return f"<{len(content)} bytes, not stored>"
+    return text
+
+
+def read_pset(raw: bytes) -> dict[str, Any]:
+    """Decode one WiRE property set into a nested, JSON-safe dict.
+
+    A property set is a list of typed items, each ``type (1 byte), flags
+    (1 byte), key (uint16), value``, where the type is one of ``? c s i w r
+    q t`` (bool, char, int16, int32, int64, float32, float64, Windows
+    FILETIME), ``u`` (UTF-8 string), ``b`` (binary), ``p`` (a nested set) or
+    ``k`` (the name of a key). Key names are scoped to the set that defines
+    them; keys below 0x8000 are WiRE's fixed keys (:data:`GLOBAL_PROPERTY_KEYS`
+    names a few, the others keep their number). Flag 0x80 marks an array.
+
+    Parameters
+    ----------
+    raw : bytes
+        The bytes after the ``PSET`` magic and its length.
+
+    Returns
+    -------
+    dict
+        Key name to value: numbers, strings, ISO times for FILETIMEs, lists
+        for arrays of up to 64 elements, nested dicts for nested sets, and a
+        short ``"<...>"`` summary for longer arrays, binary items and strings
+        that are not text or longer than 4096 bytes. A name
+        that occurs twice gets ``" (2)"`` appended.
+    """
+    items: list[tuple[int, Any]] = []
+    names: dict[int, str] = {}
+    position = 0
+    while position + 4 <= len(raw):
+        kind = chr(raw[position])
+        flags = raw[position + 1]
+        key = struct.unpack_from("<H", raw, position + 2)[0]
+        position += 4
+        if kind == "k":
+            length = struct.unpack_from("<I", raw, position)[0]
+            names[key] = raw[position + 4:position + 4 + length].decode("utf-8", errors="replace")
+            position += 4 + length
+            continue
+        if flags & 0x80:
+            count = struct.unpack_from("<I", raw, position)[0]
+            fmt = _PSET_SCALARS.get(kind, "<B")
+            size = struct.calcsize(fmt)
+            if count <= _PSET_MAX_ARRAY and kind in _PSET_SCALARS:
+                value: Any = [struct.unpack_from(fmt, raw, position + 4 + i * size)[0] for i in range(count)]
+            else:
+                value = f"<array {kind}[{count}]>"
+            position += 4 + count * size
+        elif kind in _PSET_SCALARS:
+            fmt = _PSET_SCALARS[kind]
+            value = struct.unpack_from(fmt, raw, position)[0]
+            position += struct.calcsize(fmt)
+            if kind == "t":
+                value = _windows_time_to_datetime(value).isoformat() if value else None
+            elif kind == "?":
+                value = bool(value)
+        elif kind in "ub":
+            length = struct.unpack_from("<I", raw, position)[0]
+            content = raw[position + 4:position + 4 + length]
+            position += 4 + length
+            value = _pset_text(content) if kind == "u" else f"<{length} bytes>"
+        elif kind == "p":
+            length = struct.unpack_from("<I", raw, position)[0]
+            value = read_pset(raw[position + 4:position + 4 + length])
+            position += 4 + length
+        else:
+            logger.debug("Unknown property type %r at byte %d; rest of the set skipped", kind, position - 4)
+            break
+        items.append((key, value))
+
+    result: dict[str, Any] = {}
+    for key, value in items:
+        name = names.get(key) or GLOBAL_PROPERTY_KEYS.get(key) or str(key)
+        unique, n = name, 2
+        while unique in result:
+            unique, n = f"{name} ({n})", n + 1
+        result[unique] = value
+    return result
+
+
+def _parse_property_blocks(fid, blocks: dict, result: WDFResult):
+    """Decode every property-set block of :data:`PROPERTY_BLOCKS` into ``result.properties``."""
+    for block, name in PROPERTY_BLOCKS.items():
+        if block not in blocks:
+            continue
+        _, pos, size = blocks[block]
+        fid.seek(pos + _Off.block_data)
+        raw = fid.read(size - _Off.block_data)
+        start = raw.find(b"PSET")
+        if start < 0:
+            continue
+        length = struct.unpack_from("<I", raw, start + 4)[0]
+        try:
+            result.properties[name] = read_pset(raw[start + 8:start + 8 + length])
+        except (struct.error, IndexError) as error:
+            logger.warning("Could not decode the %s block (%s): %s", block, name, error)
+
+
+def _number(value: Any) -> Optional[float]:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def acquisition_summary(result: WDFResult) -> Dict[str, Any]:
+    """The acquisition settings of a WDF file under vendor-neutral names.
+
+    Read from the property sets (``result.properties``); a setting the file
+    does not hold is ``None``. Laser power, stage position, objective and
+    grating come from the instrument state (``WXIS``), the scan duration from
+    ``WXDA``. Exposure time and centre of the range come from the scan part
+    of the measurement definition (``WXDM``), whose keys carry no names: they
+    were identified on WiRE 4.4 files (exposure times accumulations matches
+    the scan duration less 2 to 2.5 s of readout on every file of 2026-11-13;
+    the centre sits 35 to 55 cm^-1 above the middle of the recorded range,
+    as the centre pixel is not the middle of the read-out area) and are only taken when the accumulation count stored next to them
+    equals the one of the file header.
+
+    Parameters
+    ----------
+    result : WDFResult
+        As returned by :func:`read_export_wdf`.
+
+    Returns
+    -------
+    dict
+        ``laser_power_percent``, ``objective``, ``objective_magnification``,
+        ``grating``, ``stage_position_um`` (``x``, ``y``, ``z`` at the start),
+        ``accumulations``, ``exposure_time_s`` (per accumulation),
+        ``centre_shift_per_cm``, ``scan_duration_s``, ``operator``.
+    """
+    properties = result.properties
+    state = properties.get("instrument_state", {})
+    motors = state.get("logicalMotorPositions", {})
+    microscope = state.get("Microscope", {})
+    configuration = state.get("System Configuration", {})
+    stage = {axis: _number(motors.get(f"XYZ Stage {axis.upper()} Motor")) for axis in "xyz"}
+    summary: Dict[str, Any] = {
+        "laser_power_percent": _number(state.get("ND Transmission %")),
+        "objective": microscope.get("objective"),
+        "objective_magnification": _number(microscope.get("objective magnification")),
+        "grating": configuration.get("Grating"),
+        "stage_position_um": stage if any(v is not None for v in stage.values()) else None,
+        "accumulations": result.meta.get("accumulation_count"),
+        "exposure_time_s": None,
+        "centre_shift_per_cm": None,
+        "scan_duration_s": None,
+        "operator": state.get("operator") or result.username or None,
+    }
+    duration = _number(properties.get("acquisition", {}).get("ScanDuration(ms)"))
+    if duration is not None:
+        summary["scan_duration_s"] = duration / 1000.0
+    scan = properties.get("measurement", {}).get("1011", {}).get("32797", {})
+    if isinstance(scan, dict) and scan.get("32802") == result.meta.get("accumulation_count"):
+        exposure_ms = _number(scan.get("32803"))
+        summary["exposure_time_s"] = exposure_ms / 1000.0 if exposure_ms is not None else None
+        summary["centre_shift_per_cm"] = _number(scan.get("32798"))
+    return summary
+
+
 def _reshape_data(result: WDFResult):
     """Reshape the flat data array into (height, width, n_wn) or (n_spectra, n_wn)."""
     count  = result.meta["count"]
@@ -459,7 +659,9 @@ def read_export_wdf(filename: str | Path) -> WDFResult:
     """Parse a Renishaw WiRe binary WDF file and return all extracted data.
 
     Reads the WDF1 header, XLST (wavenumber axis), DATA, and optional ORGN
-    (stage coordinates / timestamps) and WMAP (map geometry) blocks.  The
+    (stage coordinates / timestamps) and WMAP (map geometry) blocks, and the
+    WiRE property sets (instrument state, acquisition, measurement,
+    calibration; :data:`PROPERTY_BLOCKS`) into ``properties``.  The
     flat data array is reshaped to ``(height, width, n_spectral)`` for maps
     or ``(n_spectra, n_spectral)`` for series before being returned.
 
@@ -499,6 +701,7 @@ def read_export_wdf(filename: str | Path) -> WDFResult:
         _parse_data(fid, blocks, result)
         _parse_orgn(fid, blocks, result)   # optional, won't crash if absent
         _parse_wmap(fid, blocks, result)   # optional
+        _parse_property_blocks(fid, blocks, result)   # optional: WXIS, WXDA, WXDM, WXCS, ZLDC
 
     _reshape_data(result)
 
@@ -567,7 +770,9 @@ def wdf_metadata(result: WDFResult) -> Dict[str, Any]:
     dict
         Instrument, title, user, file name, acquisition time (ISO string),
         excitation wavenumber in cm^-1, measurement and scan type, units,
-        map geometry, and every scalar of the raw header.
+        map geometry, every scalar of the raw header, ``"acquisition"``
+        (:func:`acquisition_summary`, vendor-neutral names) and ``"wire"``
+        (the decoded property sets as the file holds them).
     """
     scalars = {
         key: value for key, value in result.meta.items()
@@ -587,4 +792,6 @@ def wdf_metadata(result: WDFResult) -> Dict[str, Any]:
         "height": int(result.height),
         "width": int(result.width),
         **scalars,
+        "acquisition": acquisition_summary(result),
+        "wire": result.properties,
     }

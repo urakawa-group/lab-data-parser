@@ -61,3 +61,70 @@ def test_from_renishaw_wdf_keeps_time_and_metadata(tmp_path):
     back = SpectroscopyData.from_netcdf(tmp_path / "raman.nc")
     assert back.metadata == raman.metadata
     assert back.excitation_wavelength_nm == raman.excitation_wavelength_nm
+
+
+# --------------------------------------------------------------------------- property sets
+
+
+def _item(kind: str, key: int, payload: bytes, flags: int = 0) -> bytes:
+    import struct
+    return kind.encode() + bytes([flags]) + struct.pack("<H", key) + payload
+
+
+def _text(kind: str, key: int, text: str | bytes) -> bytes:
+    import struct
+    raw = text.encode() if isinstance(text, str) else text
+    return _item(kind, key, struct.pack("<I", len(raw)) + raw)
+
+
+def test_read_pset_scopes_key_names_to_their_set():
+    import struct
+    inner = (_item("q", 0x8001, struct.pack("<d", 2242.3)) + _text("u", 0x8002, "x100")
+             + _text("k", 0x8001, "XYZ Stage X Motor") + _text("k", 0x8002, "label"))
+    other = _item("i", 0x8001, struct.pack("<i", 7)) + _text("k", 0x8001, "Field of view X")
+    raw = (_item("p", 0x8001, struct.pack("<I", len(inner)) + inner)
+           + _item("p", 0x8002, struct.pack("<I", len(other)) + other)
+           + _text("u", 0x8003, "10")
+           + _item("q", 1022, struct.pack("<d", 100.0))
+           + _item("t", 431, struct.pack("<Q", 134390385301100000))
+           + _item("?", 0x8004, b"\x01")
+           + _item("i", 0x8005, struct.pack("<I", 3) + struct.pack("<3i", 1, 2, 3), flags=0x80)
+           + _text("u", 1004, b"Z'\x03\x00binary")
+           + _text("k", 0x8001, "logicalMotorPositions") + _text("k", 0x8002, "Microscope")
+           + _text("k", 0x8003, "ND Transmission %") + _text("k", 0x8004, "flag") + _text("k", 0x8005, "list"))
+    pset = renishaw.read_pset(raw)
+    assert pset["logicalMotorPositions"] == {"XYZ Stage X Motor": 2242.3, "label": "x100"}
+    assert pset["Microscope"] == {"Field of view X": 7}
+    assert pset["ND Transmission %"] == "10"
+    assert pset["objective magnification"] == 100.0
+    assert pset["time"].startswith("2026-11-13T")
+    assert pset["flag"] is True and pset["list"] == [1, 2, 3]
+    assert pset["1004"] == "<10 bytes, not stored>"
+    json.dumps(pset)
+
+
+def test_wdf_keeps_the_instrument_state_and_a_vendor_neutral_summary(tmp_path):
+    raman = RamanData.from_renishaw_wdf(WDF_785)
+    acquisition = raman.acquisition
+    assert acquisition["laser_power_percent"] == 34.0
+    assert acquisition["objective"] == "x50 L" and acquisition["objective_magnification"] == 50.0
+    assert acquisition["grating"] == "1500 l/mm (vis)"
+    assert acquisition["stage_position_um"] == {"x": -5202.8, "y": -5871.0, "z": 932.9}
+    assert acquisition["accumulations"] == 1
+    assert acquisition["scan_duration_s"] == pytest.approx(1.318)
+    # this file's measurement definition has another layout: no exposure guessed from it
+    assert acquisition["exposure_time_s"] is None and acquisition["centre_shift_per_cm"] is None
+    wire = raman.metadata["wire"]
+    assert set(wire) == {"instrument_state", "acquisition", "measurement", "calibration", "zero_level_dark_current"}
+    assert wire["instrument_state"]["logicalMotorPositions"]["XYZ Stage Z Motor"] == pytest.approx(932.9)
+
+    raman.to_netcdf(tmp_path / "raman.nc")
+    back = SpectroscopyData.from_netcdf(tmp_path / "raman.nc")
+    assert back.acquisition == acquisition
+    assert back.metadata["wire"] == json.loads(json.dumps(wire))
+    assert raman.select_shift_range(100, 1000).acquisition == acquisition   # carried through processing
+
+
+def test_acquisition_is_empty_without_a_reader_that_fills_it():
+    spectrum = RamanData.from_arrays(np.linspace(100, 1000, 50), np.ones(50), excitation_wavelength_nm=785.0)
+    assert spectrum.acquisition == {}

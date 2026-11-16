@@ -35,6 +35,22 @@ class _AxisMixin:
         return self.ds.attrs.get("technique")
 
     @property
+    def acquisition(self) -> dict:
+        """The acquisition settings under vendor-neutral names, from ``metadata["acquisition"]``.
+
+        A reader fills this with what its file holds, as far as it can: for a
+        Renishaw ``.wdf`` ``laser_power_percent``, ``objective``,
+        ``objective_magnification``, ``grating``, ``stage_position_um``,
+        ``accumulations``, ``exposure_time_s``, ``centre_shift_per_cm``,
+        ``scan_duration_s``, ``operator``
+        (:func:`lab_data_parser.spectroscopy.raman.renishaw.acquisition_summary`).
+        A setting a file does not record is ``None`` or absent; the vendor's
+        own tree stays in ``metadata`` under the vendor's name (``"wire"``).
+        Empty when the reader records none. A copy: editing it changes nothing.
+        """
+        return dict(self.metadata.get("acquisition") or {})
+
+    @property
     def is_map(self) -> bool:
         """Whether the data are a spatial map ``(y, x, wavenumber)``."""
         return all(dim in self.ds["data"].dims for dim in _MAP_DIMS)

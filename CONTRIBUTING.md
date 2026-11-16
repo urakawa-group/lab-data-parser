@@ -270,7 +270,19 @@ the scattered-light axes), NetCDF, and the library bridges (`to_spectrochempy`
 (`'infrared'`, `'raman'` or absent) records what measured the data; it
 decides nothing but the default `data_type` (`single_beam`, `intensity`) and
 the label of a CSV column. `metadata` is a field for whatever the reader
-found in the file, kept JSON-safe so `to_netcdf` stores it.
+found in the file, kept JSON-safe so `to_netcdf` stores it. It has two
+levels, so the class needs no new field for a new instrument: the vendor's
+own tree under the vendor's name, as the file names it (`metadata["wire"]`
+for Renishaw), and `metadata["acquisition"]`, the settings that decide
+whether two spectra are comparable, under vendor-neutral names with the unit
+in the name (`laser_power_percent`, `exposure_time_s`, `stage_position_um`,
+the list in `SpectroscopyData.acquisition`). A reader fills what its file
+holds and leaves the rest `None`; a new setting gets a new neutral name,
+never a vendor's. A value whose key the vendor does not name (WiRE's
+measurement definition) is only taken with a cross-check against a named one,
+as `renishaw.acquisition_summary` does. The WDF reader decodes the WiRE
+property sets (`renishaw.read_pset`, blocks `WXIS`, `WXDA`, `WXDM`, `WXCS`,
+`ZLDC`); binary items and long encoded strings are summarised, not stored.
 
 The class is composed of mixins, one module per topic, so a method is found
 by what it does: `_axis.py` (axis in every unit, Raman names, getters),

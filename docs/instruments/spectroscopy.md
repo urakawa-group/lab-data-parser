@@ -27,7 +27,7 @@ difference = ir.select_by_idx(0) - raman                            # one axis, 
 
 **Readers**
 - `IRData.from_omnic_spa(path, *, tos_start=..., backend="auto")`: Thermo OMNIC `.spa`, one file or a directory. `backend` is `"auto"` (SpectroChemPy when installed, else the built-in parser), `"spectrochempy"` or `"omnic"`. `data_type` comes from the OMNIC header; an unknown label raises
-- `RamanData.from_renishaw_wdf(path)`: Renishaw WiRe `.wdf` (single spectra, series with `tos`, maps); excitation wavelength, acquisition time and the header fields come from the file
+- `RamanData.from_renishaw_wdf(path)`: Renishaw WiRe `.wdf` (single spectra, series with `tos`, maps); excitation wavelength, acquisition time and the header fields come from the file, the WiRE property sets (instrument state, acquisition, measurement, calibration) go into `metadata["wire"]` as the file names them, and the settings that matter for comparing spectra into `metadata["acquisition"]` (see `acquisition` below)
 - `RamanData.from_renishaw_txt(path, excitation_wavelength_nm)`: WiRe two-column text export
 - `RamanData.from_btc655n_export(path)`: B&W Tek BTC655N export; wavelength is converted to the shift with the laser wavelength in the file header
 - `IRData.from_arrays(wavenumber_per_cm, values, *, tos, tos_start, data_type)` and `RamanData.from_arrays(shift_per_cm, values, *, excitation_wavelength_nm, data_type, tos, tos_start)`: raw arrays with the technique set; `SpectroscopyData.from_arrays(axis, values, axis_unit=..., technique=...)` is the general form and takes the axis in any spectral unit
@@ -54,7 +54,7 @@ wavelength. The full table is `lab_data_parser.spectroscopy.units`.
 **Accessors**
 - Axis: `axis(unit)`, `axis_label(unit)`; `wavenumber` (m⁻¹), `wavenumber_per_cm`; Raman names `shift`, `shift_per_cm`; cached shortcuts `wavelength`, `wavelength_nm`, `wavelength_mum`, `frequency`, `energy`, `energy_eV`, `energy_kJ_per_mol`
 - Scattered light (needs the excitation wavelength): `excitation_wavelength_nm`, `excitation_wavenumber`, `excitation_wavenumber_per_cm`, `scattered_wavenumber`, `scattered_wavenumber_per_cm`, `scattered_wavelength_nm`, `scattered_frequency`
-- Data: `values`, `ndim`, `shape`, `n_spectral`, `data_type`, `values_label`, `da`, `is_map`, `technique`, `metadata`
+- Data: `values`, `ndim`, `shape`, `n_spectral`, `data_type`, `values_label`, `da`, `is_map`, `technique`, `metadata`, `acquisition` (the acquisition settings under vendor-neutral names: `laser_power_percent`, `objective`, `objective_magnification`, `grating`, `stage_position_um`, `accumulations`, `exposure_time_s`, `centre_shift_per_cm`, `scan_duration_s`, `operator`; `None` or absent where the file does not say)
 - Time: `tos`, `tos_start`, `timestamps`
 - Background and baseline: `has_background`, `background`, `background_data_type`, `has_baseline`, `baseline`, `data_unbaselined`
 - Scans: `get_scan`, `get_scan_by_tos`, `get_scan_by_tos_average`, `get_id_by_tos`, `get_evolution`, `get_map_spectrum`, `get_baseline_scan`, `get_baseline_by_tos`
