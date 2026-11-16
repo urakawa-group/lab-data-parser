@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import re
 from pathlib import Path
-from typing import Any, Optional, Sequence, Union
+from typing import TYPE_CHECKING, Any, Literal, Optional, Sequence, Union
 
 import numpy as np
 import numpy.typing as npt
@@ -25,6 +25,9 @@ from lab_data_parser.history import (
     to_json_safe,
 )
 from lab_data_parser.naming.species.convention import ConventionLike, Unknown, get_convention
+
+if TYPE_CHECKING:
+    from lab_data_parser.chromatography.calibration import Calibration
 
 logger = logging.getLogger(__name__)
 
@@ -394,6 +397,89 @@ class GCData(TimeOriginMixin, HistoryMixin, BaseModel):
                 dtype=object,
             ))
         ds.attrs = {**self.ds.attrs, "species_convention": resolved.name}
+        return GCData(ds=ds)
+
+    @records_step
+    def integrate(self, method: Any = None, windows: Optional[dict[str, dict[str, tuple[float, float]]]] = None,
+                  centres: Optional[dict[str, dict[str, float]]] = None) -> "GCData":
+        """Return a new ``GCData`` with an own integration instead of the stored analysis.
+
+        See :func:`lab_data_parser.chromatography.integration.integrate`; the
+        vendor's analysis stays on this object.
+
+        Parameters
+        ----------
+        method : IntegrationSettings, IntegrationMethod or mapping of detector to either, optional
+            Settings and timed events (default settings for every detector).
+        windows : dict, optional
+            ``{detector: {species: (start_s, end_s)}}``: identify the peaks
+            and fill the species areas and heights.
+        centres : dict, optional
+            ``{detector: {species: s}}``, expected retention times; windows
+            may then overlap and the nearest peak wins.
+
+        Returns
+        -------
+        GCData
+            Own peak table; ``attrs["analysis_source"]`` is
+            ``"lab_data_parser integration"``.
+        """
+        from lab_data_parser.chromatography.integration import integrate
+
+        return integrate(self, method, windows, centres)
+
+    @records_step
+    def apply_calibration(self, calibration: "Calibration", missing: Literal["nan", "keep"] = "nan") -> "GCData":
+        """Return a new ``GCData`` whose amounts come from a calibration.
+
+        Each species column takes the curve of its detector and name, applied
+        to the stored quantity the curve was fitted on (area or height). The
+        peak table, areas and heights stay as they are.
+
+        Parameters
+        ----------
+        calibration : Calibration
+            A :class:`lab_data_parser.chromatography.calibration.Calibration`
+            with curves; species names must follow the same convention (rename
+            first with :meth:`rename_species`).
+        missing : {"nan", "keep"}, optional
+            Amount of a species without a curve: NaN (default) or the amount
+            stored so far.
+
+        Returns
+        -------
+        GCData
+            New instance; ``attrs["amount_calibration"]`` names the calibration.
+
+        Raises
+        ------
+        ValueError
+            If no species results are stored or the curves disagree on the amount unit.
+        """
+        if "species_name" not in self.ds.coords:
+            raise ValueError("No species results stored.")
+        ds = self.ds.copy()
+        amount = ds["amount"].values.copy() if missing == "keep" else np.full(ds["amount"].shape, np.nan)
+        units, absent = set(), []
+        pairs = zip(ds.coords["species_detector"].values.tolist(), ds.coords["species_name"].values.tolist())
+        for column, (detector, species) in enumerate(pairs):
+            curve = calibration.curves.get(f"{detector}/{species}")
+            if curve is None:
+                absent.append(f"{detector}/{species}")
+                continue
+            amount[:, column] = curve.get_amount(ds[curve.quantity].values[:, column])
+            units.add(curve.amount_unit)
+        if len(units) > 1:
+            raise ValueError(f"Curves of calibration '{calibration.id}' use different amount units: {sorted(units)}")
+        if absent:
+            logger.warning(f"Calibration '{calibration.id}' has no curve for {absent}; amount {'kept' if missing == 'keep' else 'NaN'}.")
+        convention = calibration.species_convention
+        if convention is not None and ds.attrs.get("species_convention") != convention:
+            logger.warning(f"Species not renamed to convention '{convention}' of calibration '{calibration.id}'; "
+                           "names may not match (rename_species first).")
+        unit = units.pop() if units else ds["amount"].attrs.get("unit", "")
+        ds["amount"] = (("injection", "species"), amount, {"unit": unit})
+        ds.attrs = {**self.ds.attrs, "amount_calibration": calibration.id}
         return GCData(ds=ds)
 
     # ----------------------------------------------------------------

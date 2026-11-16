@@ -655,8 +655,99 @@ def _method_section(section: ET.Element) -> dict[str, Any]:
                  value=parameter.findtext("a:Value", "", namespace), unit=parameter.findtext("a:Unit", "", namespace))
             for parameter in section.findall("a:Parameter", namespace)
         ],
+        tables=[
+            dict(name=table.findtext("a:Name", "", namespace), id=table.findtext("a:ID", "", namespace),
+                 rows=[{parameter.findtext("a:Name", "", namespace): parameter.findtext("a:Value", "", namespace)
+                        for parameter in row.findall("a:Parameter", namespace)}
+                       for row in table.findall("a:Row", namespace)])
+            for table in section.findall("a:Table", namespace)
+        ],
         sections=[_method_section(child) for child in section.findall("a:Section", namespace)],
     )
+
+
+def _number(text: str) -> float:
+    return float(text.strip().replace(",", ".")) if text and text.strip() else float("nan")
+
+
+def read_peak_table(file_path: str | Path) -> dict[str, list[dict[str, Any]]]:
+    """Read the peak (compound) table of a data analysis method (``*_DA_*.macaml``).
+
+    Parameters
+    ----------
+    file_path : str or Path
+        The ``.macaml`` file.
+
+    Returns
+    -------
+    dict
+        Signal name -> list of compounds in method order, each ``name`` (as
+        written), ``enabled`` (bool), ``expected_retention_time_min``,
+        ``retention_window_min`` (half width, minutes), ``fit_type``,
+        ``force_zero`` (bool), ``calibration_flag`` (``Replace`` keeps only the
+        last injection of a level), ``weight_method``.
+    """
+    method = read_method_acaml(file_path)["data"]
+    table: dict[str, list[dict[str, Any]]] = {}
+
+    def walk(section: dict[str, Any], path: list[str]) -> None:
+        path = path + [section["name"]]
+        if len(path) >= 3 and path[-2] == "Peak Table" and path[-3].endswith("Signal"):
+            values = {parameter["name"]: parameter["value"].strip() for parameter in section["parameters"]}
+            if "Expected Retention Time" in values:
+                table.setdefault(path[-3], []).append(dict(
+                    name=values.get("Name", section["name"]).strip(), enabled=values.get("Enabled") == "Yes",
+                    expected_retention_time_min=_number(values.get("Expected Retention Time", "")),
+                    retention_window_min=_number(values.get("Expected Retention Window", "")),
+                    fit_type=values.get("Fit Type", ""), force_zero=values.get("Force Zero") == "Yes",
+                    calibration_flag=values.get("Calibration Flag", ""), weight_method=values.get("Weight Method", ""),
+                ))
+        for child in section.get("sections", []):
+            walk(child, path)
+
+    if method:
+        walk(method, [])
+    return table
+
+
+def read_integration_events(file_path: str | Path) -> dict[str, list[dict[str, Any]]]:
+    """Read the integration events of a data analysis method (``*_DA_*.macaml``).
+
+    Parameters
+    ----------
+    file_path : str or Path
+        The ``.macaml`` file.
+
+    Returns
+    -------
+    dict
+        Signal name (``"Front Signal"``, ``"Back Signal"``; ``""`` for the
+        method-wide defaults) -> list of events, each ``event`` (as OpenLab
+        names it), ``enabled`` (bool), ``start_min``, ``stop_min``, ``value``
+        (floats; the decimal comma of the file is read). Several tables of one
+        signal are joined.
+    """
+    method = read_method_acaml(file_path)["data"]
+    events: dict[str, list[dict[str, Any]]] = {}
+
+    def walk(section: dict[str, Any], signal_name: str) -> None:
+        name = section["name"]
+        signal_name = name if name.endswith("Signal") else signal_name
+        for table in section.get("tables", []):
+            if table["name"] != "Integration Events":
+                continue
+            for row in table["rows"]:
+                events.setdefault(signal_name, []).append(dict(
+                    event=row.get("Event Type", "").strip(), enabled=row.get("Enabled", "").strip() == "Yes",
+                    start_min=_number(row.get("Start (Minutes)", "")), stop_min=_number(row.get("Stop (Minutes)", "")),
+                    value=_number(row.get("Value", "")),
+                ))
+        for child in section.get("sections", []):
+            walk(child, signal_name)
+
+    if method:
+        walk(method, "")
+    return events
 
 
 def read_method_acaml(file_path: str | Path) -> dict[str, Any]:
