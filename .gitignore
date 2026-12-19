@@ -211,3 +211,5 @@ __marimo__/
 
 # Claude
 .claude/
+# Personal notes for coding assistants, never committed
+CLAUDE.local.md
