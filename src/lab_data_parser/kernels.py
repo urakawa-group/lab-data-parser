@@ -30,6 +30,11 @@ number differs (height 0.57 is area 0.67).
 is :func:`voigt` (area-scaled, two widths), with :func:`voigt_fwhm` and
 :func:`voigt_to_pseudo_voigt` relating it to the one-width approximations.
 
+**The Fraser-Suzuki line** :func:`fraser_suzuki`, height-scaled like the Gaussian, is a
+Gaussian made asymmetric by a logarithm: one parameter, the asymmetry, tails it to one
+side and leaves a Gaussian at zero. It is the usual line for deconvolving TPR and
+thermal-analysis peaks; :func:`fraser_suzuki_area` gives its area.
+
 **Two asymmetric distributions** outside XPS, both area-scaled:
 :func:`exponentially_modified_gaussian` (a Gaussian convolved with an
 exponential decay, the tailing peak of chromatography) and :func:`log_normal`
@@ -68,6 +73,7 @@ __all__ = [
     "gaussian", "lorentzian", "pseudo_voigt", "pseudo_voigt_area",
     "EtaFraction", "eta_to_area_fraction", "eta_to_height_fraction",
     "voigt", "voigt_fwhm", "voigt_to_pseudo_voigt",
+    "fraser_suzuki", "fraser_suzuki_area",
     "exponentially_modified_gaussian", "log_normal",
     "gaussian_lorentzian_sum", "gaussian_lorentzian_product", "lorentzian_asymmetric",
     "Lineshape", "LineshapeKind", "parse_lineshape",
@@ -350,6 +356,80 @@ def voigt_to_pseudo_voigt(
     if fraction == "height":
         return float(width), eta_to_height_fraction(eta_area)
     raise ValueError(f"fraction must be 'height' or 'area', got {fraction!r}")
+
+
+def _fraser_suzuki_width(fwhm: float, asymmetry: float) -> float:
+    """The width parameter ``w`` of a Fraser-Suzuki line whose true FWHM is ``fwhm``: ``fwhm A / sinh A``."""
+    return fwhm if asymmetry == 0 else fwhm * asymmetry / math.sinh(asymmetry)
+
+
+def fraser_suzuki(
+    x: npt.NDArray[np.float64], center: float, fwhm: float, height: float, asymmetry: float
+) -> npt.NDArray[np.float64]:
+    """Fraser-Suzuki line: a Gaussian made asymmetric by a logarithm, scaled to its height.
+
+    ``height * exp{-ln 2 / A^2 * [ln(1 + 2 A (x - center) / w)]^2}`` where the
+    logarithm is defined and zero elsewhere, with ``A`` the asymmetry. ``A = 0``
+    is the Gaussian; ``A > 0`` tails to high ``x`` and ends sharply at
+    ``center - w / (2 A)``, ``A < 0`` the mirror. ``center`` is the maximum.
+    ``fwhm`` is the true width of the curve; the parameter ``w`` is derived from
+    it, ``w = fwhm A / sinh A``.
+
+    Parameters
+    ----------
+    x : ndarray of float
+        Points to evaluate at.
+    center : float
+        Position of the maximum.
+    fwhm : float
+        Full width at half maximum, in the units of ``x``.
+    height : float
+        Value at the maximum.
+    asymmetry : float
+        ``A``, the asymmetry; 0 is the Gaussian.
+
+    Returns
+    -------
+    ndarray of float
+        The line at ``x``.
+
+    Raises
+    ------
+    ValueError
+        If ``fwhm`` is not positive.
+    """
+    if fwhm <= 0:
+        raise ValueError(f"fwhm must be positive, got {fwhm}")
+    x = np.asarray(x, dtype=float)
+    if asymmetry == 0:
+        return gaussian(x, center, fwhm, height)
+    width = _fraser_suzuki_width(fwhm, asymmetry)
+    argument = 1.0 + 2.0 * asymmetry * (x - center) / width
+    out = np.zeros_like(x)
+    inside = argument > 0  # beyond the end of the line the logarithm is undefined and the line is zero
+    out[inside] = height * np.exp(-math.log(2.0) / asymmetry**2 * np.log(argument[inside]) ** 2)
+    return out
+
+
+def fraser_suzuki_area(fwhm: float, height: float, asymmetry: float) -> float:
+    """Area of a Fraser-Suzuki line: ``height w sqrt(pi / ln 2) / 2 exp(A^2 / (4 ln 2))``, exact.
+
+    Parameters
+    ----------
+    fwhm : float
+        Full width at half maximum.
+    height : float
+        Value at the maximum.
+    asymmetry : float
+        ``A``; 0 gives the area of the Gaussian.
+
+    Returns
+    -------
+    float
+        The integral over all ``x``.
+    """
+    width = _fraser_suzuki_width(fwhm, asymmetry)
+    return float(height * width * 0.5 * math.sqrt(math.pi / math.log(2.0)) * math.exp(asymmetry**2 / (4.0 * math.log(2.0))))
 
 
 def exponentially_modified_gaussian(

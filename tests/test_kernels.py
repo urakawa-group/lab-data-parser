@@ -211,3 +211,16 @@ def test_log_normal_matches_scipy_median_mode_and_mean():
     assert np.trapezoid(x * y, x) / 3.0 == pytest.approx(m * np.exp(s**2 / 2), rel=1e-4)
     with pytest.raises(ValueError):
         kernels.log_normal(x, 0.0, 0.5, 1.0)
+
+
+def test_fraser_suzuki_is_a_gaussian_at_zero_has_its_width_area_and_tail():
+    x = np.linspace(-20, 40, 600001)
+    np.testing.assert_allclose(kernels.fraser_suzuki(x, 1.0, 2.0, 3.0, 0.0), kernels.gaussian(x, 1.0, 2.0, 3.0))
+    for asymmetry in (0.3, 0.8, -0.5):
+        y = kernels.fraser_suzuki(x, 1.0, 2.0, 3.0, asymmetry)
+        assert y.max() == pytest.approx(3.0, rel=1e-6) and x[np.argmax(y)] == pytest.approx(1.0, abs=1e-3)
+        above = x[y >= 1.5]
+        assert above.max() - above.min() == pytest.approx(2.0, abs=1e-3)
+        assert np.trapezoid(y, x) == pytest.approx(kernels.fraser_suzuki_area(2.0, 3.0, asymmetry), rel=1e-5)  # the long tail runs past the grid
+    tailing = kernels.fraser_suzuki(x, 0.0, 1.0, 1.0, 0.6)
+    assert tailing[x > 0].sum() > tailing[x < 0].sum()  # a positive asymmetry tails to high x
