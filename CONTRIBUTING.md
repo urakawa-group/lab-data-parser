@@ -532,3 +532,13 @@ of the run (found 2026-10-18, when every DRIFTS log came out empty).
 
 Open work (known warts, planned refactorings, history for XRD/TGA/physisorption)
 is tracked as GitHub issues in `urakawa-group/lab-data-parser`.
+
+## Versioning
+
+- One version number, in `pyproject.toml`; the code reads it as
+  `lab_data_parser.__version__` and never writes it anywhere else.
+- Semantic Versioning, see `CHANGELOG.md` for what a minor and a patch step mean while the major number is 0.
+- Every change that someone downstream could notice gets a line in
+  `CHANGELOG.md` under `## [Unreleased]` in the same commit.
+- A release moves those lines under the new number and date, bumps
+  `pyproject.toml`, and is tagged `vX.Y.Z` on the commit that does it.

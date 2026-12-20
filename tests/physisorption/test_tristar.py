@@ -11,6 +11,8 @@ MOCK_FILE_PATH = os.path.join(os.path.dirname(__file__), "tristar", "2026-N-198.
 LANGMUIR_FILE_PATH = os.path.join(os.path.dirname(__file__), "tristar", "2026-N-211.XLS")
 # an export whose selected reports also include the Temkin pair and the log plot
 TEMKIN_FILE_PATH = os.path.join(os.path.dirname(__file__), "tristar", "2026-N-353.XLS")
+# written by the TriStar II 3020 software 3.02, not MicroActive: adds the Alpha-S and f-Ratio blocks
+TRISTAR_SOFTWARE_FILE_PATH = os.path.join(os.path.dirname(__file__), "tristar", "2026-N-457.XLS")
 
 
 # ----------------------------------------------------------------
@@ -138,6 +140,26 @@ def test_read_export_identifies_every_block(caplog):
     with caplog.at_level("WARNING"):
         read_export(TEMKIN_FILE_PATH)
     assert not [r for r in caplog.records if "section title" in r.message]
+
+
+def test_read_export_identifies_every_block_of_tristar_software_export(caplog):
+    """The TriStar II 3020 3.02 export has two more blocks; both are recognised."""
+    with caplog.at_level("WARNING"):
+        result = read_export(TRISTAR_SOFTWARE_FILE_PATH)
+    assert not [r for r in caplog.records if "section title" in r.message]
+    analyses = result["meta"]["analyses"]
+    # neither method was set up on the instrument, so each block holds only its message
+    assert any("Alpha-S" in n for n in analyses["alpha_s"]["report"]["notes"])
+    assert any("reference file" in n for n in analyses["f_ratio"]["report"]["notes"])
+
+
+def test_read_export_tristar_software_export_values():
+    """Capitalised labels of the 3.02 export are read; values as printed in the report."""
+    result = read_export(TRISTAR_SOFTWARE_FILE_PATH)
+    assert result["bet"]["surface_area"] == pytest.approx(753.7857)
+    assert result["bet"]["c_constant"] == pytest.approx(218.735436)
+    assert result["data"]["adsorption"]["relative_pressure"].size == 66
+    assert result["data"]["desorption"]["relative_pressure"].size == 43
 
 
 def test_read_export_bet_plots_present():

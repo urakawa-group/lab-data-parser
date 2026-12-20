@@ -42,6 +42,10 @@ SECTION_TITLES = [
     "Temkin Plot",
     "t-Plot Report",
     "t-Plot",
+    # added by the TriStar II 3020 software (3.02) exports, December 2026;
+    # MicroActive 3.00 exports do not have them
+    "Alpha-S Method",
+    "f-Ratio Method",
     "BJH Adsorption Pore Distribution Report",
     "BJH Adsorption Cumulative Pore Volume (Smaller)",
     "BJH Adsorption dV/dlog(w) Pore Volume",
@@ -254,6 +258,14 @@ ANALYSIS_GROUPS: dict[str, dict[str, Any]] = {
         "report": "t-Plot Report",
         "plots": {"thickness_curve": "t-Plot"},
     },
+    "alpha_s": {
+        "report": "Alpha-S Method",
+        "plots": {},
+    },
+    "f_ratio": {
+        "report": "f-Ratio Method",
+        "plots": {},
+    },
     "bjh_adsorption": {
         "report": "BJH Adsorption Pore Distribution Report",
         "plots": {
@@ -299,7 +311,8 @@ def read_export(filepath: Union[str, Path]) -> dict[str, Any]:
             only populated when multiple samples were compared),
             ``"analyses"`` (dict keyed by analysis name, ``"isotherm"``,
             ``"bet"``, ``"langmuir"``, ``"freundlich"``, ``"temkin"``,
-            ``"t_plot"``, ``"bjh_adsorption"``, ``"bjh_desorption"``, only
+            ``"t_plot"``, ``"alpha_s"``, ``"f_ratio"``, ``"bjh_adsorption"``,
+            ``"bjh_desorption"``, only
             those the export actually contains: each a
             ``{"report", "plots"}`` dict;
             ``"report"`` and each entry of ``"plots"`` is a
