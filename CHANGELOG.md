@@ -11,6 +11,17 @@ The version is written once, in `pyproject.toml`, and read at run time as
 provenance file of `PhD_execute` records it, so a processed file says which
 parser read it.
 
+## [0.4.1] - 2026-12-21
+
+### Fixed
+- Quadstar `.asc` exports (`massspec.quadstar.parse_data_lines`) and the LabVIEW log of b67 box 5
+  (`processdata.labview.b67box5`) read the US-style timestamps their PCs write since 2026-11 (month first,
+  12 h clock, "11/10/2026 9:19:59:00 AM") as well as the old day-first ones. Before, Quadstar rows came back
+  as NaT and box 5 logs did not load. Quadstar warns when rows match neither format and raises when none
+  does; box 5 raises when a file matches neither.
+- The physisorption analysis tests are renamed to `test_physisorption_analysis.py`, so they no longer clash
+  with `tests/xrd/test_analysis.py` when the whole suite runs.
+
 ## [0.4.0] - 2026-12-20
 
 ### Added

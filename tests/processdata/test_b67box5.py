@@ -150,3 +150,25 @@ def test_scale_corrects_the_argon_factor_of_labview_v02():
 def test_reader_options_are_keyword_only():
     with pytest.raises(TypeError):
         ProcessData.from_labview_b67box5(REAL_EXPORT_DIR, None)
+
+
+def test_read_us_timestamps(tmp_path):
+    """From 2026-11 the LabVIEW PC writes month first with a 12 h clock; both formats give the same times."""
+    n_channels = OLD_HEADER.count("\t")
+    values = "\t".join(f"{j},500" for j in range(n_channels))
+    old = tmp_path / "old"; old.mkdir()
+    new = tmp_path / "new"; new.mkdir()
+    (old / "2026-11-10_12-31-55.txt").write_text(f"{OLD_HEADER}\n10-11-2026 13:31:55\t{values}\n", encoding="utf-8")
+    (new / "2026-11-10_12-31-55.txt").write_text(f"{OLD_HEADER}\n11/10/2026 1:31:55 PM\t{values}\n", encoding="utf-8")
+    a = ProcessData.from_labview_b67box5(old / "2026-11-10_12-31-55.txt")
+    b = ProcessData.from_labview_b67box5(new / "2026-11-10_12-31-55.txt")
+    assert a.timestamps[0] == b.timestamps[0] == pd.Timestamp("2026-11-10 13:31:55", tz="Europe/Amsterdam")
+
+
+def test_read_unknown_timestamps_raise(tmp_path):
+    n_channels = OLD_HEADER.count("\t")
+    values = "\t".join(f"{j},500" for j in range(n_channels))
+    path = tmp_path / "2026-11-10_12-31-55.txt"
+    path.write_text(f"{OLD_HEADER}\n2026.11.10 13:31:55\t{values}\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="timestamps match none"):
+        ProcessData.from_labview_b67box5(path)

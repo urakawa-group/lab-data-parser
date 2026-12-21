@@ -54,3 +54,22 @@ def test_read_export():
 
     assert not df.empty, "DataFrame should not be empty"
     assert all(isinstance(col, str) for col in df.columns), "All DataFrame columns should be strings"
+
+
+def test_parse_data_lines_us_timestamps():
+    """From 2026-11 Quadstar writes month first with a 12 h clock; both give the same timestamps."""
+    _, _, _, data = split_lines(extract_lines(MOCK_FILE_PATH))
+    head, rows = data[0], data[1:6]
+    us = []
+    for row in rows:
+        cells = row.split("\t")
+        day, month, year = cells[1].split("-")
+        hour, minute, second, hundredth = cells[2].split(":")
+        h = int(hour)
+        cells[1] = f"{int(month)}/{int(day)}/{year}"
+        cells[2] = f"{h % 12 or 12}:{minute}:{second}:{hundredth} {'PM' if h >= 12 else 'AM'}"
+        us.append("\t".join(cells))
+    eu_df = parse_data_lines([head] + rows)
+    us_df = parse_data_lines([head] + us)
+    assert eu_df["Timestamp"].notna().all()
+    assert (eu_df["Timestamp"] == us_df["Timestamp"]).all()

@@ -1,7 +1,8 @@
 """Read the LabVIEW process log of building 67, box 5 (DRIFTS, ``box5_drifts_v02.vi``).
 
 One tab-separated ``.txt`` per start, named ``%Y-%m-%d_%H-%M-%S.txt``; a
-``timestamp`` column (``%d-%m-%Y %H:%M:%S``, local time) and one column per
+``timestamp`` column (local time, ``%d-%m-%Y %H:%M:%S`` until 2026-11, then
+``%m/%d/%Y %I:%M:%S %p``, see :data:`TIMESTAMP_FORMATS`) and one column per
 reading, comma decimals, no units and no setpoints in the file::
 
     timestamp  Reactor T PV  Analytic P PV  Vent P PV  F1 He PV ... F2 Ar PV  Feed
@@ -35,6 +36,10 @@ import pandas as pd
 logger = logging.getLogger(__name__)
 
 TIMEZONE = "Europe/Amsterdam"
+# The LabVIEW PC writes its timestamps in the Windows locale of the moment: day first and 24 h clock until
+# 2026-11 ("10-11-2026 12:31:55"), then US style, month first and 12 h clock ("11/10/2026 12:31:55 PM").
+# Each file uses one of them.
+TIMESTAMP_FORMATS = ("%d-%m-%Y %H:%M:%S", "%m/%d/%Y %I:%M:%S %p")
 LOG_SUFFIXES = (".txt", ".csv", ".ab")
 
 # column -> what we know about the channel; the tag is the column without " PV"
@@ -140,7 +145,7 @@ def read(
         if "timestamp" not in frame.columns:
             raise ValueError(f"{file.name}: expected a 'timestamp' column, got {list(frame.columns)}")
         frame = frame.dropna(subset=["timestamp"])  # the trailing blank line
-        frame["timestamp"] = pd.to_datetime(frame["timestamp"], format="%d-%m-%Y %H:%M:%S")
+        frame["timestamp"] = _parse_timestamps(frame["timestamp"], file.name)
         if timezone is not None:
             # "infer" resolves the repeated hour of the autumn change from the monotonic log
             frame["timestamp"] = frame["timestamp"].dt.tz_localize(timezone, ambiguous="infer")
@@ -202,3 +207,31 @@ def _to_numeric(series: pd.Series) -> np.ndarray:
     if pd.api.types.is_numeric_dtype(series):
         return series.to_numpy(dtype=float)
     return pd.to_numeric(series.astype(str).str.replace(",", ".", regex=False), errors="coerce").to_numpy(dtype=float)
+
+
+def _parse_timestamps(values: pd.Series, name: str) -> pd.Series:
+    """Parse one file's timestamp column with the first of :data:`TIMESTAMP_FORMATS` that fits every row.
+
+    Parameters
+    ----------
+    values : pandas.Series
+        The ``timestamp`` column of one log file, as strings.
+    name : str
+        File name, for the error message.
+
+    Returns
+    -------
+    pandas.Series
+        Naive datetimes, local time.
+
+    Raises
+    ------
+    ValueError
+        If no format fits every row.
+    """
+    for fmt in TIMESTAMP_FORMATS:
+        try:
+            return pd.to_datetime(values, format=fmt)
+        except ValueError:
+            continue
+    raise ValueError(f"{name}: timestamps match none of {TIMESTAMP_FORMATS}, e.g. {values.iloc[0]!r}")

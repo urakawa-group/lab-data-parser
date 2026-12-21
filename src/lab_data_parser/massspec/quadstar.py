@@ -6,6 +6,10 @@ import logging
 
 logger = logging.getLogger(__name__)
 
+# Quadstar writes date and time in the Windows locale of the moment: day first and 24 h clock until
+# 2026-11 ("30-06-2026 17:12:25:40"), then US style, month first and 12 h clock ("11/10/2026 9:19:59:00 AM").
+TIMESTAMP_FORMATS = ("%d-%m-%Y %H:%M:%S:%f", "%m/%d/%Y %I:%M:%S:%f %p")
+
 def _convert_value(value: str) -> Any:
     """Convert string to int/float if possible, otherwise return string."""
     try:
@@ -275,12 +279,15 @@ def parse_data_lines(data: List[str], drop_threshold_cols: bool = False, tz_str:
     df = df.apply(lambda col: pd.to_numeric(col, errors="coerce").fillna(col))
 
     # Timestamp
-    df["Timestamp"] = pd.to_datetime(
-        df["Date"] + " " + df["Time"],
-        format="%d-%m-%Y %H:%M:%S:%f",
-        utc = False,
-        errors = "coerce",
-    )
+    # one of TIMESTAMP_FORMATS per file: take the one that parses the most rows, and say if any row is left over
+    stamps = df["Date"].astype(str) + " " + df["Time"].astype(str)
+    candidates = [pd.to_datetime(stamps, format=fmt, utc=False, errors="coerce") for fmt in TIMESTAMP_FORMATS]
+    df["Timestamp"] = max(candidates, key=lambda parsed: int(parsed.notna().sum()))
+    unparsed = int(df["Timestamp"].isna().sum())
+    if unparsed == len(df):
+        raise ValueError(f"no timestamp matches any of {TIMESTAMP_FORMATS}, e.g. {stamps.iloc[0]!r}")
+    if unparsed:
+        logger.warning("%d of %d rows have a timestamp in none of %s; they get NaT", unparsed, len(df), TIMESTAMP_FORMATS)
     df["Timestamp"] = df["Timestamp"].dt.tz_localize(tz_str, ambiguous="infer")
 
 
