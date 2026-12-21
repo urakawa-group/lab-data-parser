@@ -11,6 +11,19 @@ The version is written once, in `pyproject.toml`, and read at run time as
 provenance file of `PhD_execute` records it, so a processed file says which
 parser read it.
 
+## [0.4.0] - 2026-12-20
+
+### Added
+- `lab_data_parser.physisorption.analysis`: BET as a line over any range with the two criteria and two
+  checks of Rouquerol et al. (`fit_bet`, `scan_bet_ranges` for every range that passes all four), and the
+  BJH pore size distribution computed from the isotherm (`bjh`, Barrett, Joyner and Halenda Eq. 8, each
+  class tracked by itself, the step numbers of every class kept). Constants as a TriStar report states
+  them. Needed because the TriStar's own BJH tables start near p/p° = 0.90 whatever width range is set,
+  and the report does not test its BET range. On MCM-41 (`2026-N-353`) the BJH volume agrees with the
+  report's within 5 % where both have classes.
+- `single_point_bet`: the single-point BET area at the measured point nearest a given p/p° (default
+  0.30), as supplier certificates quote it (Fuji Silysia's CARiACT CoAs, by their mail of 2026-12-21).
+
 ## [0.3.0] - 2026-12-20
 
 First numbered release. Everything up to here carried the version 0.2.0
